@@ -1,0 +1,732 @@
+{
+  "name": "Zoom Registrant ID to HubSpot Campaign Member Sync (DMI)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "zoom-registrant-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "85d1bd15-d2b0-484b-9625-80a4334b772a",
+      "name": "Webhook - Zoom Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1536,
+        80
+      ],
+      "webhookId": "zoom-registrant-webhook",
+      "disabled": true,
+      "notes": "Receives all Zoom event subscription POSTs (URL validation challenge AND webinar.registration_created). Production URL is what gets pasted into the Zoom App's Event Subscription endpoint."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "=={{$json.body.event}}",
+              "value2": "endpoint.url_validation"
+            }
+          ]
+        }
+      },
+      "id": "276674ff-10c6-4c1f-b5a0-c768dae48bba",
+      "name": "Is URL Validation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -1312,
+        80
+      ],
+      "disabled": true,
+      "notes": "Routes Zoom's one-time endpoint validation challenge to the HMAC handler, otherwise lets the real registrant event flow through."
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst SECRET_TOKEN = 'ae9TKxJ4TwqzikUnuJ5mhg';\n\nconst plainToken = $input.first().json.body.payload.plainToken;\nconst encryptedToken = crypto\n  .createHmac('sha256', SECRET_TOKEN)\n  .update(plainToken)\n  .digest('hex');\n\nreturn [{ json: { plainToken: plainToken, encryptedToken: encryptedToken } }];\n"
+      },
+      "id": "c5b59939-d43e-4169-a49b-a2ba875c97d9",
+      "name": "Compute HMAC Validation Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1088,
+        -48
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "885926c2-bd82-48ae-a971-20eafe881b57",
+      "name": "Respond - Validation Token",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        -864,
+        -48
+      ],
+      "disabled": true,
+      "notes": "Returns { plainToken, encryptedToken } to Zoom so the endpoint validates."
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "OK",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "3cc4c7e2-ed70-4517-b1ee-3bcccc5978d2",
+      "name": "Respond - 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        -1088,
+        192
+      ],
+      "disabled": true,
+      "notes": "Acknowledges receipt of real registrant events with HTTP 200 so Zoom does not retry."
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "registrant_id",
+              "value": "=={{$json.body.payload.object.registrant.id}}"
+            },
+            {
+              "name": "registrant_email",
+              "value": "=={{$json.body.payload.object.registrant.email}}"
+            },
+            {
+              "name": "webinar_id",
+              "value": "=={{$json.body.payload.object.id}}"
+            },
+            {
+              "name": "first_name",
+              "value": "=={{$json.body.payload.object.registrant.first_name}}"
+            },
+            {
+              "name": "last_name",
+              "value": "=={{$json.body.payload.object.registrant.last_name}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "adae7446-fa6e-4465-a083-48e50e585685",
+      "name": "Extract Registrant Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        -864,
+        192
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const webinarId = $json.webinar_id.toString();\nconst formatted = webinarId.slice(0, 3) + ' ' + webinarId.slice(3, 7) + ' ' + webinarId.slice(7);\nreturn [{ json: { formatted_webinar_id: formatted } }];"
+      },
+      "id": "fcf6113f-f2b8-4f98-ab1e-492dd1f4aa52",
+      "name": "Format Webinar ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        192
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$node[\"Extract Registrant Fields\"].json[\"registrant_id\"]}}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{$node[\"Extract Registrant Fields\"].json[\"registrant_email\"]}}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{$node[\"Extract Registrant Fields\"].json[\"webinar_id\"]}}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "1f6c78b6-c9bc-4a0a-8c4e-bee1ec758fd2",
+      "name": "Validate Required Fields",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -432,
+        192
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"filterGroups\": [\n    {\n      \"filters\": [\n        {\n          \"propertyName\": \"email\",\n          \"operator\": \"EQ\",\n          \"value\": \"{{$node[\"Extract Registrant Fields\"].json[\"registrant_email\"]}}\"\n        }\n      ]\n    }\n  ],\n  \"properties\": [\"email\", \"firstname\", \"lastname\", \"hs_object_id\"],\n  \"limit\": 1\n}",
+        "options": {}
+      },
+      "id": "e4783c30-5fe2-4ab1-91aa-64e765790c66",
+      "name": "Find HubSpot Contact by Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        0,
+        112
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "f4zI3dK1uSk6XpSf",
+          "name": "HubSpot account"
+        },
+        "hubspotAppToken": {
+          "id": "6zZUhAucazRpfL0Y",
+          "name": "HubSpot App Token account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $('Search contacts').item.json.id }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "80f372de-5a3d-495e-8988-13c2778e01be",
+      "name": "Contact Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        224,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.hubapi.com/crm/v4/objects/contacts/{{ $('Search contacts').item.json.id }}/associations/2-56702234",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {}
+      },
+      "id": "84709776-acdd-4fca-9daa-c004c94be27b",
+      "name": "Search Campaign Member",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        672,
+        32
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "f4zI3dK1uSk6XpSf",
+          "name": "HubSpot account"
+        },
+        "hubspotAppToken": {
+          "id": "6zZUhAucazRpfL0Y",
+          "name": "HubSpot App Token account"
+        }
+      },
+      "continueOnFail": true,
+      "notes": "Returns Campaign Members (custom object 2-56702234) associated with the contact via HubSpot v4 associations endpoint. Output: { results: [{ toObjectId, associationTypes: [...] }, ...] }"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.results.length }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "8ba439af-7943-4f32-879b-9fef56b9df42",
+      "name": "Campaign Member Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        1088,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/2-56702234/{{ $('Search Campaign Member').item.json.results[0].toObjectId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"properties\": {\n    \"zoom_registrant_id\": \"{{$node[\"Extract Registrant Fields\"].json[\"registrant_id\"]}}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "8565411d-15bf-46ee-9c1f-1aa80162379e",
+      "name": "Update Zoom Registrant Id",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1312,
+        -48
+      ],
+      "credentials": {
+        "hubspotApi": {
+          "id": "f4zI3dK1uSk6XpSf",
+          "name": "HubSpot account"
+        },
+        "hubspotAppToken": {
+          "id": "6zZUhAucazRpfL0Y",
+          "name": "HubSpot App Token account"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "SUCCESS"
+            },
+            {
+              "name": "message",
+              "value": "=Updated Campaign Member {{ $('Search Campaign Member').item.json.results[0].toObjectId }} with Zoom Registrant Id {{$node[\"Extract Registrant Fields\"].json[\"registrant_id\"]}}"
+            },
+            {
+              "name": "registrant_id",
+              "value": "={{$node[\"Extract Registrant Fields\"].json[\"registrant_id\"]}}"
+            },
+            {
+              "name": "campaign_member_id",
+              "value": "={{ $('Search Campaign Member').item.json.results[0].toObjectId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8f3d173a-ef93-45af-9444-cf59ed6d2c32",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "ERROR_CAMPAIGN_MEMBER_NOT_FOUND"
+            },
+            {
+              "name": "message",
+              "value": "=No HubSpot Campaign Member associated with contact {{ $('Search contacts').item.json.id }}"
+            },
+            {
+              "name": "registrant_email",
+              "value": "={{$node[\"Extract Registrant Fields\"].json[\"registrant_email\"]}}"
+            },
+            {
+              "name": "contact_id",
+              "value": "={{ $('Search contacts').item.json.id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "40599efd-a523-4c50-876d-bb69b5c33bd2",
+      "name": "Log: Campaign Member Missing",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "ERROR_CONTACT_NOT_FOUND"
+            },
+            {
+              "name": "message",
+              "value": "=No HubSpot Contact found for email {{$node[\"Extract Registrant Fields\"].json[\"registrant_email\"]}}"
+            },
+            {
+              "name": "registrant_email",
+              "value": "={{$node[\"Extract Registrant Fields\"].json[\"registrant_email\"]}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dfe8a8df-2708-4a51-a07a-18b1655c71d2",
+      "name": "Log: Contact Missing",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        448,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "ERROR_INVALID_PAYLOAD"
+            },
+            {
+              "name": "message",
+              "value": "Zoom payload missing one or more required fields: registrant_id, email, webinar_id"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0420aed2-2076-4b8b-803f-166207243667",
+      "name": "Log: Invalid Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [
+        -592,
+        544
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "minutes"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        -1200,
+        160
+      ],
+      "id": "704735bd-00b2-4501-ba1f-a32295781f96",
+      "name": "Wait",
+      "webhookId": "0c307f25-2aa1-4c53-b2a7-798403de92ca",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "operation": "search",
+        "filterGroupsUi": {
+          "filterGroupsValues": [
+            {
+              "filtersUi": {
+                "filterValues": [
+                  {
+                    "propertyName": "email|string",
+                    "value": "ja.na.test23@gmail.com"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.2,
+      "position": [
+        -64,
+        -240
+      ],
+      "id": "e6a2ed82-c2a2-496a-bf6c-f6b8e55b0a8c",
+      "name": "Search contacts",
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "6zZUhAucazRpfL0Y",
+          "name": "HubSpot App Token account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -368,
+        -272
+      ],
+      "id": "e63576ff-bbbe-4d81-86fb-19b6bc46ce64",
+      "name": "When clicking 'Execute workflow'"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Zoom Events": {
+      "main": [
+        [
+          {
+            "node": "Is URL Validation?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is URL Validation?": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC Validation Token",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC Validation Token": {
+      "main": [
+        [
+          {
+            "node": "Respond - Validation Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond - 200 OK": {
+      "main": [
+        [
+          {
+            "node": "Extract Registrant Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Registrant Fields": {
+      "main": [
+        [
+          {
+            "node": "Format Webinar ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Webinar ID": {
+      "main": [
+        [
+          {
+            "node": "Validate Required Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Required Fields": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Log: Invalid Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find HubSpot Contact by Email": {
+      "main": [
+        [
+          {
+            "node": "Contact Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact Found?": {
+      "main": [
+        [
+          {
+            "node": "Search Campaign Member",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log: Contact Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Campaign Member": {
+      "main": [
+        [
+          {
+            "node": "Campaign Member Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Campaign Member Found?": {
+      "main": [
+        [
+          {
+            "node": "Update Zoom Registrant Id",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log: Campaign Member Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Zoom Registrant Id": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Respond - 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search contacts": {
+      "main": [
+        [
+          {
+            "node": "Find HubSpot Contact by Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking 'Execute workflow'": {
+      "main": [
+        [
+          {
+            "node": "Search contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d7c20c04-2c00-4a12-90f7-8733795231f3",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "e90940295b0e5ad7a1404b9cea779e23d43c476cedfdb3b4eb2cba71ad8a9a27"
+  },
+  "id": "dyUWc8vqziv6AukV",
+  "tags": [
+    {
+      "updatedAt": "2026-04-30T16:55:07.808Z",
+      "createdAt": "2026-04-30T16:55:07.808Z",
+      "id": "beKGaYdHeh7PPF9D",
+      "name": "Zoom"
+    },
+    {
+      "updatedAt": "2026-04-30T16:55:07.811Z",
+      "createdAt": "2026-04-30T16:55:07.811Z",
+      "id": "0xLRi7cSLexX1stU",
+      "name": "DMI"
+    },
+    {
+      "updatedAt": "2026-04-30T16:55:07.816Z",
+      "createdAt": "2026-04-30T16:55:07.816Z",
+      "id": "NNCKir76e6KkgH21",
+      "name": "HubSpot"
+    }
+  ]
+}
